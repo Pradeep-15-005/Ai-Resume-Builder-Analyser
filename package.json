@@ -1,0 +1,16 @@
+{
+  "name": "ai-resume-builder-analyzer",
+  "version": "1.0.0",
+  "private": true,
+  "description": "AI Resume Builder & Analyzer — Full-stack SaaS web application",
+  "scripts": {
+    "install:all": "npm --prefix server install && npm --prefix client install",
+    "db:init": "npm --prefix server run db:init",
+    "dev:server": "npm --prefix server run dev",
+    "dev:client": "npm --prefix client run dev",
+    "build:client": "npm --prefix client run build",
+    "build": "npm --prefix client run build",
+    "start": "npm --prefix server start",
+    "test:server": "npm --prefix server test"
+  }
+}
