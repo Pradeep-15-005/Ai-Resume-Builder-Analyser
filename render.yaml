@@ -1,0 +1,30 @@
+services:
+  - type: web
+    name: ai-resume-builder-analyzer
+    runtime: node
+    plan: free
+    region: oregon
+    branch: main
+    buildCommand: npm --prefix server install && npm --prefix client install --include=dev && npm --prefix client run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_PATH
+        value: ./data/resume_studio.sqlite
+      - key: MAX_UPLOAD_MB
+        value: "5"
+      - key: AI_RATE_LIMIT_PER_MIN
+        value: "20"
+      - key: AI_PROVIDER
+        value: gemini
+      - key: AI_MODEL
+        value: gemini-2.5-flash
+      - key: AI_API_KEY
+        sync: false
+      - key: AI_BASE_URL
+        value: ""

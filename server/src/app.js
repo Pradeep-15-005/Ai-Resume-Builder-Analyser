@@ -25,6 +25,18 @@ export function createApp({ dbPath = config.databasePath } = {}) {
   app.use(
     helmet({
       crossOriginResourcePolicy: { policy: 'cross-origin' },
+      contentSecurityPolicy: {
+        directives: {
+          defaultSrc: ["'self'"],
+          scriptSrc: ["'self'"],
+          styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
+          fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:'],
+          imgSrc: ["'self'", 'data:', 'blob:'],
+          connectSrc: ["'self'"],
+          frameSrc: ["'self'", 'blob:'],
+          objectSrc: ["'self'", 'blob:'],
+        },
+      },
     })
   );
 
@@ -33,17 +45,27 @@ export function createApp({ dbPath = config.databasePath } = {}) {
     .map((s) => s.trim())
     .filter(Boolean);
 
-  app.use(
+  app.use((req, res, next) => {
     cors({
       origin: (origin, cb) => {
         if (!origin || allowedOrigins.includes(origin) || config.nodeEnv !== 'production') {
           return cb(null, true);
         }
+        try {
+          const originHost = new URL(origin).host;
+          const forwardedHost = String(req.headers['x-forwarded-host'] || '').split(',')[0].trim();
+          const requestHost = forwardedHost || req.headers.host;
+          if (requestHost && originHost === requestHost) {
+            return cb(null, true);
+          }
+        } catch {
+          // Invalid Origin header falls through to rejection
+        }
         return cb(new Error('Origin not allowed by CORS policy'));
       },
       credentials: false,
-    })
-  );
+    })(req, res, next);
+  });
 
   app.use(express.json({ limit: '1mb' }));
   app.use(express.urlencoded({ extended: false, limit: '1mb' }));

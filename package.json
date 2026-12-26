@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "private": true,
   "description": "AI Resume Builder & Analyzer — Full-stack SaaS web application",
+  "engines": {
+    "node": ">=22.13.0"
+  },
   "scripts": {
     "install:all": "npm --prefix server install && npm --prefix client install",
     "db:init": "npm --prefix server run db:init",
