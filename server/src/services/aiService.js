@@ -61,8 +61,25 @@ function extractJsonText(rawText) {
   }
 }
 
+function extractSafeUpstreamMessage(bodyText) {
+  try {
+    const parsed = JSON.parse(String(bodyText || ''));
+    const msg = parsed?.error?.message || parsed?.message || '';
+    if (typeof msg === 'string' && msg.trim()) {
+      return msg
+        .replace(/AIza[0-9A-Za-z\-_]{10,}/g, '[redacted]')
+        .replace(/sk-[0-9A-Za-z\-_]{10,}/g, '[redacted]')
+        .slice(0, 260);
+    }
+  } catch {
+    // Non-JSON response body
+  }
+  return '';
+}
+
 function mapHttpError(status, bodyText) {
   const safeLower = String(bodyText || '').toLowerCase();
+  const upstreamMsg = extractSafeUpstreamMessage(bodyText);
   if (status === 401 || status === 403) {
     return new AiServiceError(
       'AI API authentication failed. Please verify AI_API_KEY and provider permissions in the server .env file.',
@@ -79,8 +96,9 @@ function mapHttpError(status, bodyText) {
     );
   }
   if (status === 404) {
+    const detail = upstreamMsg ? ` Provider message: ${upstreamMsg}` : '';
     return new AiServiceError(
-      'Configured AI model or endpoint was not found. Please verify AI_MODEL and AI_BASE_URL in the server .env file.',
+      `Configured AI model or endpoint was not found. Please verify AI_MODEL and AI_BASE_URL (or check GET /api/settings/models).${detail}`,
       { code: 'AI_MODEL_NOT_FOUND', status: 502 }
     );
   }
@@ -90,8 +108,9 @@ function mapHttpError(status, bodyText) {
       { code: 'AI_UPSTREAM_ERROR', status: 503 }
     );
   }
+  const detail = upstreamMsg ? ` Provider message: ${upstreamMsg}` : '';
   return new AiServiceError(
-    `AI provider request failed (HTTP ${status}). Please check your provider configuration and try again.`,
+    `AI provider request failed (HTTP ${status}). Please check your provider configuration and try again.${detail}`,
     { code: 'AI_REQUEST_FAILED', status: 502 }
   );
 }
@@ -117,9 +136,23 @@ async function fetchWithTimeout(url, options, timeoutMs = 45000) {
   }
 }
 
+function resolveGeminiBaseUrl(baseUrl) {
+  const cleaned = String(baseUrl || '').trim().replace(/\/+$/, '');
+  if (!cleaned) return 'https://generativelanguage.googleapis.com/v1beta';
+  if (/^https:\/\/generativelanguage\.googleapis\.com$/i.test(cleaned)) {
+    return `${cleaned}/v1beta`;
+  }
+  return cleaned;
+}
+
+function normalizeGeminiModel(model) {
+  return String(model || '').trim().replace(/^models\//i, '');
+}
+
 async function callGemini({ model, apiKey, baseUrl }, { systemPrompt, userPrompt }) {
-  const root = baseUrl || 'https://generativelanguage.googleapis.com/v1beta';
-  const url = `${root}/models/${encodeURIComponent(model)}:generateContent`;
+  const root = resolveGeminiBaseUrl(baseUrl);
+  const cleanModel = normalizeGeminiModel(model);
+  const url = `${root}/models/${encodeURIComponent(cleanModel)}:generateContent`;
 
   const response = await fetchWithTimeout(url, {
     method: 'POST',
@@ -244,4 +277,65 @@ export async function testAiConnection() {
     provider: aiConfig.provider,
     model: aiConfig.model,
   };
+}
+
+export async function listAvailableModels() {
+  const aiConfig = ensureConfigured();
+
+  if (aiConfig.provider === 'gemini') {
+    const root = resolveGeminiBaseUrl(aiConfig.baseUrl);
+    const response = await fetchWithTimeout(`${root}/models`, {
+      method: 'GET',
+      headers: {
+        'x-goog-api-key': aiConfig.apiKey,
+      },
+    }, 15000);
+
+    if (!response.ok) {
+      const errBody = await response.text().catch(() => '');
+      throw mapHttpError(response.status, errBody);
+    }
+
+    const data = await response.json();
+    const models = Array.isArray(data?.models)
+      ? data.models
+          .filter((m) => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent'))
+          .map((m) => normalizeGeminiModel(m.name))
+          .filter(Boolean)
+      : [];
+
+    return {
+      provider: aiConfig.provider,
+      configuredModel: normalizeGeminiModel(aiConfig.model),
+      models,
+    };
+  }
+
+  if (aiConfig.provider === 'openai') {
+    const root = aiConfig.baseUrl || 'https://api.openai.com/v1';
+    const response = await fetchWithTimeout(`${root}/models`, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${aiConfig.apiKey}`,
+      },
+    }, 15000);
+
+    if (!response.ok) {
+      const errBody = await response.text().catch(() => '');
+      throw mapHttpError(response.status, errBody);
+    }
+
+    const data = await response.json();
+    const models = Array.isArray(data?.data) ? data.data.map((m) => m.id).filter(Boolean) : [];
+    return {
+      provider: aiConfig.provider,
+      configuredModel: aiConfig.model,
+      models,
+    };
+  }
+
+  throw new AiServiceError(`Unsupported AI_PROVIDER "${aiConfig.provider}".`, {
+    code: 'AI_UNSUPPORTED_PROVIDER',
+    status: 503,
+  });
 }
